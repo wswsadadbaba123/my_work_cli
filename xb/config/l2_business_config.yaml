@@ -1,0 +1,67 @@
+# L2 - 业务逻辑与算法层配置
+# 此文件包含与对话逻辑、上下文压缩、错误恢复相关的超参数
+
+# 上下文压缩配置（对应compact/compact.py中的常量）
+compaction:
+  # 自动压缩缓冲区（当已使用token超过上下文窗口减去此值时触发压缩）
+  auto_compact_buffer: 13000
+  
+  # 最大连续压缩失败次数（达到此次数后停止重试）
+  max_consecutive_failures: 3
+  
+  # 压缩后保留的最近对话轮数（一轮 = user + assistant）
+  post_compact_keep_turns: 4
+  
+  # 压缩用的低配模型最大token数
+  compact_model_max_tokens: 4096
+
+# 压缩系统提示词（对应compact/compact.py中的COMPACT_SYSTEM_PROMPT）
+compact_system_prompt: |
+  You are a conversation summarizer. Given a conversation between a user and an assistant, create a concise summary that preserves:
+  
+  1. Key decisions and outcomes
+  2. Important file paths, function names, and code changes
+  3. Current state of the task
+  4. Any unresolved issues or next steps
+  
+  Be factual and specific. Include exact file paths, line numbers, and code identifiers mentioned. Do not editorialize or add opinions. Output only the summary text.
+
+# 错误恢复配置（对应core/query_loop.py中的常量）
+error_recovery:
+  # 最大输出token恢复次数（max_tokens截断后最多重试次数）
+  max_output_tokens_recovery: 3
+  
+  # 升级后的最大token数（第一次max_tokens截断时将限制提升到此值）
+  escalated_max_tokens: 65536
+
+# 对话引擎配置（对应core/query_engine.py中的默认值）
+query_engine:
+  # 最大对话轮次
+  max_turns: 50
+  
+  # 上下文窗口大小（token数）
+  context_window: 200000
+
+# 记忆提取配置（对应main.py中的提取逻辑）
+memory_extraction:
+  # 记忆提取用的低配模型最大token数
+  extraction_model_max_tokens: 1024
+  
+  # 后台提取延迟（秒）
+  background_extraction_delay: 0.1
+
+# 工具执行配置
+tool_execution:
+  # 流式工具执行超时时间（秒）
+  streaming_timeout: 30
+  
+  # 最大并发工具数
+  max_concurrent_tools: 5
+
+# 权限系统配置
+permissions:
+  # 默认权限模式
+  default_mode: "default"
+  
+  # 非交互模式下的快速失败开关
+  non_interactive_fail_fast: true

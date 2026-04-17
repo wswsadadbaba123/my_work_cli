@@ -1,0 +1,49 @@
+# L1 - API endpoint, models and config
+providers:
+  anthropic:
+    type: "anthropic"
+    base_url: "https://api.anthropic.com"
+    api_key_env: "ANTHROPIC_API_KEY"
+    models:
+      - "claude-sonnet-4-20250514"
+      - "claude-opus-4-20250514"
+      - "claude-haiku-4-5-20251001"
+      - "claude-3-5-sonnet-20241022"
+  dashscope:
+    type: "anthropic"
+    base_url: "https://dashscope.aliyuncs.com/apps/anthropic"
+    api_key_env: "DASHSCOPE_API_KEY"
+    models:
+      - "qwen3-max"
+      - "glm-5"
+      - "kimi-k2.5"
+  deepseek:
+    type: "anthropic"
+    base_url: "https://api.deepseek.com/anthropic"
+    api_key_env: "DEEPSEEK_API_KEY"
+    models:
+      - "deepseek-chat"
+      - "deepseek-reasoner"
+      - "deepseek-v3.2"
+  openai:
+    type: "openai"
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+    models:
+      - "gpt-4o"
+      - "gpt-4o-mini"
+
+models:
+  default: "deepseek-chat"
+  max_tokens: 16384
+  temperature: 1.0
+
+env_template: |
+  # Anthropic API
+  ANTHROPIC_API_KEY=your_anthropic_api_key_here
+  
+  # DashScope API (Optional)
+  DASHSCOPE_API_KEY=your_dashscope_api_key_here
+  
+  # DeepSeek API (Optional)
+  DEEPSEEK_API_KEY=your_deepseek_api_key_here

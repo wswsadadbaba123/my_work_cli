@@ -1,0 +1,57 @@
+{
+  "paths": {
+    "xbcli_dir": "~/.xbcli",
+    "memory_structure": "projects/<project_id>/memory/",
+    "session_storage": "sessions/",
+    "skills_dir": "skills/"
+  },
+  "logging": {
+    "default_level": "INFO",
+    "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    "date_format": "%Y-%m-%d %H:%M:%S",
+    "module_levels": {
+      "xb.api.xbcli": "INFO",
+      "xb.core.query_loop": "INFO",
+      "xb.tools.streaming_executor": "INFO",
+      "xb.memory.extractor": "INFO"
+    }
+  },
+  "caching": {
+    "enabled": true,
+    "max_size_mb": 100,
+    "ttl_seconds": 3600
+  },
+  "session": {
+    "auto_save_interval": 5,
+    "max_history_length": 1000,
+    "validate_transcript": true
+  },
+  "network": {
+    "request_timeout": 60,
+    "max_retries": 3,
+    "retry_delay_base": 1.0,
+    "connection_pool_size": 10
+  },
+  "performance": {
+    "event_loop_threads": 4,
+    "memory_limit_mb": 1024,
+    "gc_threshold": [700, 10, 10]
+  },
+  "ui": {
+    "renderer": "rich",
+    "stream_refresh_interval": 0.1,
+    "show_progress": true,
+    "theme": "default"
+  },
+  "security": {
+    "file_safety_check": true,
+    "max_file_read_size_mb": 10,
+    "forbidden_command_patterns": [
+      "rm -rf /",
+      "rm -rf /*",
+      "format",
+      "dd if=/dev/zero"
+    ],
+    "sandbox_mode": false
+  }
+}

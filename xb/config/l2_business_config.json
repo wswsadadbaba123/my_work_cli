@@ -1,0 +1,29 @@
+{
+  "compaction": {
+    "auto_compact_buffer": 13000,
+    "max_consecutive_failures": 3,
+    "post_compact_keep_turns": 4,
+    "compact_model_max_tokens": 4096,
+    "compact_system_prompt": "You are a conversation summarizer. Given a conversation between a user and an assistant, create a concise summary that preserves:\n\n1. Key decisions and outcomes\n2. Important file paths, function names, and code changes\n3. Current state of the task\n4. Any unresolved issues or next steps\n\nBe factual and specific. Include exact file paths, line numbers, and code identifiers mentioned. Do not editorialize or add opinions. Output only the summary text."
+  },
+  "error_recovery": {
+    "max_output_tokens_recovery": 3,
+    "escalated_max_tokens": 65536
+  },
+  "query_engine": {
+    "max_turns": 100,
+    "context_window": 200000
+  },
+  "memory_extraction": {
+    "extraction_model_max_tokens": 1024,
+    "background_extraction_delay": 0.1
+  },
+  "tool_execution": {
+    "streaming_timeout": 30,
+    "max_concurrent_tools": 5
+  },
+  "permissions": {
+    "default_mode": "default",
+    "non_interactive_fail_fast": true
+  }
+}
