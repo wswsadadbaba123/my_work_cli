@@ -141,11 +141,16 @@ async def connect_mcp_server(
         return None
 
     try:
-        params = StdioServerParameters(
-            command=config.command,
-            args=config.args,
-            env=config.env if config.env else None,
-        )
+        params_kwargs = {
+            "command": config.command,
+            "args": config.args,
+        }
+        if config.env:
+            params_kwargs["env"] = config.env
+        if config.cwd:
+            params_kwargs["cwd"] = config.cwd
+
+        params = StdioServerParameters(**params_kwargs)
 
         # 启动 MCP 服务器子进程并建立 stdio 通信通道
         # 设置 30 秒超时，防止服务器启动卡住导致主进程阻塞
