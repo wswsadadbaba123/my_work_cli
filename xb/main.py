@@ -211,7 +211,7 @@ def _load_env() -> dict[str, str]:
     """Load config from environment variables and project .env file.
 
     Priority: environment variables > .env file.
-    Supported keys: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL, DASHSCOPE_API_KEY.  DEEPSEEK_API_KEY
+    Supported keys: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL, DASHSCOPE_API_KEY, DEEPSEEK_API_KEY, OPENAI_API_KEY.
     """
     result: dict[str, str] = {}
 
@@ -222,10 +222,15 @@ def _load_env() -> dict[str, str]:
             line = line.strip()
             if "=" in line and not line.startswith("#"):
                 k, v = line.split("=", 1)
-                result[k.strip()] = v.strip()
+                key = k.strip()
+                value = v.strip()
+                result[key] = value
+                # Set to os.environ if not already set (env vars have higher priority)
+                if key not in os.environ:
+                    os.environ[key] = value
 
     # Environment variables override .env
-    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY"):
+    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
         val = os.environ.get(key)
         if val:
             result[key] = val
