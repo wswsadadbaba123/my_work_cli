@@ -76,7 +76,12 @@ from xb.ui.renderer import console, render_event
 logger = logging.getLogger(__name__)
 
 
-def _build_registry(cwd: str, call_model_factory: object | None = None, model: str = "") -> ToolRegistry:
+def _build_registry(
+    cwd: str,
+    call_model_factory: object | None = None,
+    model: str = "",
+    mcp_manager: Any | None = None,
+) -> ToolRegistry:
     """Build the default tool registry with all tools.
 
     === 工具注册策略 ===
@@ -139,7 +144,15 @@ def _build_registry(cwd: str, call_model_factory: object | None = None, model: s
 
     from xb.tools.tool_search.tool_search_tool import ToolSearchTool
 
-    registry.register(ToolSearchTool(registry=registry))
+    registry.register(ToolSearchTool(registry=registry, mcp_manager=mcp_manager))
+
+    # --- MCP Lazy Loading Tools ---
+    # 注册 MCP 懒加载工具（如果有 mcp_manager）
+    if mcp_manager is not None:
+        from xb.tools.mcp_tool import McpLoadToolsTool, McpListServersTool
+
+        registry.register(McpListServersTool(mcp_manager=mcp_manager))
+        registry.register(McpLoadToolsTool(mcp_manager=mcp_manager))
 
     # SkillTool — 让模型可以通过工具调用加载 skill prompt
     # 注意：skills 还有另一条触发路径——在 _run_repl() 中注册为 slash command
@@ -191,9 +204,15 @@ def _build_registry(cwd: str, call_model_factory: object | None = None, model: s
 
 
 async def _connect_mcp_servers(cwd: str, registry: ToolRegistry) -> None:
-    """Load MCP configs and connect servers.
+    """[DEPRECATED] Load MCP configs and connect servers.
 
-    MCP (Model Context Protocol) 允许外部进程向 Claude Code 暴露自定义工具。
+    This function is deprecated in favor of lazy loading.
+    MCP servers are now loaded on-demand using:
+    - McpListServers: List all configured MCP servers
+    - McpLoadTools: Load tools from specific MCP servers
+    - ToolSearch: Search both registered tools and available MCP servers
+
+    原功能：MCP (Model Context Protocol) 允许外部进程向 Claude Code 暴露自定义工具。
     配置来源: ~/.claude/mcp.json + 项目级 .mcp.json
     每个 MCP server 连接后，其工具会被动态注册到 registry 中，
     从此与内置工具一视同仁地参与 query_loop 的工具调用流程。
@@ -207,28 +226,89 @@ async def _connect_mcp_servers(cwd: str, registry: ToolRegistry) -> None:
         await connect_mcp_server(config, registry)
 
 #############################################添加新的API提供商！！！！！#######################################################
-def _load_env() -> dict[str, str]:
-    """Load config from environment variables and project .env file.
-
-    Priority: environment variables > .env file.
-    Supported keys: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL, DASHSCOPE_API_KEY.  DEEPSEEK_API_KEY
+def _load_env_from_file(env_file: Path, result: dict[str, str]) -> None:
+    """Load environment variables from a .env file into the result dictionary.
+    
+    This function does NOT set values to os.environ - that is done separately
+    after all files are loaded, respecting priority order.
+    
+    Handles encoding gracefully by trying UTF-8 first, then falling back to
+    system default encoding with error handling.
     """
-    result: dict[str, str] = {}
-
-    # Load from .env in project root first (lower priority)
-    env_file = Path(__file__).parent.parent / ".env"
     if env_file.is_file():
-        for line in env_file.read_text().splitlines():
+        content = ""
+        # Try UTF-8 first (standard for .env files)
+        try:
+            content = env_file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            # Fall back to system default encoding with error handling
+            try:
+                content = env_file.read_text(encoding="utf-8-sig")  # Handle BOM
+            except UnicodeDecodeError:
+                try:
+                    content = env_file.read_text(encoding="mbcs")  # Windows ANSI
+                except Exception:
+                    # Last resort: read with errors ignored
+                    content = env_file.read_text(encoding="utf-8", errors="ignore")
+        
+        for line in content.splitlines():
             line = line.strip()
             if "=" in line and not line.startswith("#"):
                 k, v = line.split("=", 1)
-                result[k.strip()] = v.strip()
+                key = k.strip()
+                value = v.strip()
+                # Only set if not already set (higher priority files take precedence)
+                if key not in result:
+                    result[key] = value
 
-    # Environment variables override .env
-    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY"):
-        val = os.environ.get(key)
-        if val:
-            result[key] = val
+
+def _load_env() -> dict[str, str]:
+    """Load config from environment variables and .env files from multiple locations.
+    
+    Priority order (highest to lowest):
+    1. System environment variables (already set in os.environ)
+    2. Current working directory (cwd) .env file
+    3. User home directory config (~/.xbcli/.env or ~/.config/xbcli/.env)
+    4. Installation package directory .env file (fallback)
+    
+    Supported keys: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL, DASHSCOPE_API_KEY, 
+                    DEEPSEEK_API_KEY, OPENAI_API_KEY.
+    """
+    result: dict[str, str] = {}
+
+    # Priority 4: Load from installation package directory first (lowest priority)
+    install_env_file = Path(__file__).parent.parent / ".env"
+    _load_env_from_file(install_env_file, result)
+
+    # Priority 3: Load from user home directory config
+    home = Path.home()
+    user_env_paths = [
+        home / ".xbcli" / ".env",
+        home / ".config" / "xbcli" / ".env",
+        home / ".xbcli.env",
+    ]
+    for user_env_file in user_env_paths:
+        _load_env_from_file(user_env_file, result)
+
+    # Priority 2: Load from current working directory .env file
+    cwd_env_file = Path.cwd() / ".env"
+    _load_env_from_file(cwd_env_file, result)
+
+    # Priority 1: System environment variables override all .env files
+    # Also, set all loaded values to os.environ so other parts of the code can access them
+    supported_keys = (
+        "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", 
+        "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"
+    )
+    
+    for key in supported_keys:
+        # First, check if already in os.environ (highest priority)
+        env_val = os.environ.get(key)
+        if env_val:
+            result[key] = env_val
+        # If not in os.environ but in result, set it to os.environ
+        elif key in result:
+            os.environ[key] = result[key]
 
     return result
 
@@ -415,7 +495,17 @@ def _build_engine(
 
     team_context = TeamContext()
 
-    # === Step 5: call_model_factory（延迟绑定）===
+    # === Step 5: MCP Server Manager（懒加载）===
+    # 创建 McpServerManager 来管理 MCP 服务器的懒加载
+    # 只加载配置，不立即连接服务器
+    from xb.mcp.manager import McpServerManager
+
+    mcp_manager = McpServerManager(cwd=cwd, registry=None)
+    mcp_server_count = mcp_manager.load_configs()
+    if mcp_server_count > 0:
+        logger.info("Loaded %d MCP server configurations (lazy loading enabled)", mcp_server_count)
+
+    # === Step 6: call_model_factory（延迟绑定）===
     # engine_ref 是一个列表，engine 创建后才会被 append 进来
     # 这解决了「factory 需要 engine，但 engine 的构造又需要 factory」的鸡生蛋问题
     engine_ref: list[QueryEngine] = []
@@ -427,13 +517,16 @@ def _build_engine(
         # 降级路径：engine 还未创建（理论上不会走到这里）
         return _make_call_model(provider, m or model, max_tokens)
 
-    # === Step 6: 工具注册（第一遍）===
-    registry = _build_registry(cwd, call_model_factory=_factory, model=model)
+    # === Step 7: 工具注册（第一遍）===
+    # 传入 mcp_manager 以支持 MCP 懒加载工具
+    registry = _build_registry(cwd, call_model_factory=_factory, model=model, mcp_manager=mcp_manager)
+    # 将 registry 注入到 mcp_manager 中（因为创建 registry 时需要 mcp_manager）
+    mcp_manager._registry = registry
 
-    # === Step 7: 二次布线 ===
+    # === Step 8: 二次布线 ===
     # 以下代码用完整版工具实例覆盖 _build_registry() 中注册的骨架版
 
-    # 7a. AgentTool 二次布线：注入 bg_manager + cwd
+    # 8a. AgentTool 二次布线：注入 bg_manager + cwd
     from xb.tools.agent.agent_tool import AGENT_TOOL_NAME, AgentTool
 
     if registry.get(AGENT_TOOL_NAME) is not None:
@@ -446,7 +539,7 @@ def _build_engine(
             cwd=cwd,
         ))
 
-    # 7b. TeamCreate/Delete 二次布线：注入 team_context
+    # 8b. TeamCreate/Delete 二次布线：注入 team_context
     from xb.tools.team.team_create_tool import TeamCreateTool
 
     tc = registry.get("TeamCreate")
@@ -457,21 +550,21 @@ def _build_engine(
     if td is not None:
         td._team_context = team_context  # type: ignore[attr-defined]
 
-    # 7c. SendMessage 二次布线：注入 team_context（使其能动态解析 team_name）
+    # 8c. SendMessage 二次布线：注入 team_context（使其能动态解析 team_name）
     from xb.tools.send_message.send_message_tool import SendMessageTool
 
     sm = registry.get("SendMessage")
     if isinstance(sm, SendMessageTool):
         sm._team_context = team_context
 
-    # 7d. TaskStopTool 二次布线：注入 task_registry（使其能取消后台任务）
+    # 8d. TaskStopTool 二次布线：注入 task_registry（使其能取消后台任务）
     from xb.tools.task_tools.task_tools import TaskStopTool
 
     task_stop = registry.get("TaskStop")
     if isinstance(task_stop, TaskStopTool):
         task_stop._task_registry = task_registry
 
-    # === Step 8: 组装 QueryEngine ===
+    # === Step 9: 组装 QueryEngine ===
     # QueryEngine 是 main.py 和 query_loop 之间的中间层
     # 它持有：client, model, registry, system_prompt, hooks, permission_ctx
     # 并暴露 run_turn()（REPL 单轮）和 submit()（一次性提交）两个驱动接口
@@ -487,6 +580,7 @@ def _build_engine(
     engine._task_registry = task_registry  # type: ignore[attr-defined]
     engine._bg_manager = bg_manager  # type: ignore[attr-defined]
     engine._team_context = team_context  # type: ignore[attr-defined]
+    engine._mcp_manager = mcp_manager  # type: ignore[attr-defined]
     # 关键：把 engine 放入 engine_ref，让 _factory 闭包从此能访问到 engine
     engine_ref.append(engine)
     return engine
@@ -559,9 +653,6 @@ async def _run_print_mode(prompt: str, model: str) -> None:
 
     engine = _build_engine(provider, model, cwd, is_interactive=False)
 
-    # MCP
-    await _connect_mcp_servers(cwd, engine.registry)
-
     async for event in engine.submit(prompt, max_turns=20):
         render_event(event)
 
@@ -609,9 +700,6 @@ async def _run_repl(model: str, resume_id: str | None = None) -> None:
     cwd = str(Path.cwd())
 
     engine = _build_engine(provider, model, cwd)
-
-    # MCP
-    await _connect_mcp_servers(cwd, engine.registry)
 
     # Skills — load and register as slash commands
     skills = load_skills(cwd)
