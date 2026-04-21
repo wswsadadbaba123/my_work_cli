@@ -71,6 +71,9 @@ def load_mcp_configs(
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             mcp_servers = data.get(root_key, {})
+            if not isinstance(mcp_servers, dict):
+                logger.warning("Invalid MCP config in %s: %s must be a dict", path, root_key)
+                return
             for name, server_config in mcp_servers.items():
                 if name in seen_names:
                     continue
