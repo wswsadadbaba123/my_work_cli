@@ -207,33 +207,89 @@ async def _connect_mcp_servers(cwd: str, registry: ToolRegistry) -> None:
         await connect_mcp_server(config, registry)
 
 #############################################添加新的API提供商！！！！！#######################################################
-def _load_env() -> dict[str, str]:
-    """Load config from environment variables and project .env file.
-
-    Priority: environment variables > .env file.
-    Supported keys: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL, DASHSCOPE_API_KEY, DEEPSEEK_API_KEY, OPENAI_API_KEY.
+def _load_env_from_file(env_file: Path, result: dict[str, str]) -> None:
+    """Load environment variables from a .env file into the result dictionary.
+    
+    This function does NOT set values to os.environ - that is done separately
+    after all files are loaded, respecting priority order.
+    
+    Handles encoding gracefully by trying UTF-8 first, then falling back to
+    system default encoding with error handling.
     """
-    result: dict[str, str] = {}
-
-    # Load from .env in project root first (lower priority)
-    env_file = Path(__file__).parent.parent / ".env"
     if env_file.is_file():
-        for line in env_file.read_text().splitlines():
+        content = ""
+        # Try UTF-8 first (standard for .env files)
+        try:
+            content = env_file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            # Fall back to system default encoding with error handling
+            try:
+                content = env_file.read_text(encoding="utf-8-sig")  # Handle BOM
+            except UnicodeDecodeError:
+                try:
+                    content = env_file.read_text(encoding="mbcs")  # Windows ANSI
+                except Exception:
+                    # Last resort: read with errors ignored
+                    content = env_file.read_text(encoding="utf-8", errors="ignore")
+        
+        for line in content.splitlines():
             line = line.strip()
             if "=" in line and not line.startswith("#"):
                 k, v = line.split("=", 1)
                 key = k.strip()
                 value = v.strip()
-                result[key] = value
-                # Set to os.environ if not already set (env vars have higher priority)
-                if key not in os.environ:
-                    os.environ[key] = value
+                # Only set if not already set (higher priority files take precedence)
+                if key not in result:
+                    result[key] = value
 
-    # Environment variables override .env
-    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
-        val = os.environ.get(key)
-        if val:
-            result[key] = val
+
+def _load_env() -> dict[str, str]:
+    """Load config from environment variables and .env files from multiple locations.
+    
+    Priority order (highest to lowest):
+    1. System environment variables (already set in os.environ)
+    2. Current working directory (cwd) .env file
+    3. User home directory config (~/.xbcli/.env or ~/.config/xbcli/.env)
+    4. Installation package directory .env file (fallback)
+    
+    Supported keys: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL, DASHSCOPE_API_KEY, 
+                    DEEPSEEK_API_KEY, OPENAI_API_KEY.
+    """
+    result: dict[str, str] = {}
+
+    # Priority 4: Load from installation package directory first (lowest priority)
+    install_env_file = Path(__file__).parent.parent / ".env"
+    _load_env_from_file(install_env_file, result)
+
+    # Priority 3: Load from user home directory config
+    home = Path.home()
+    user_env_paths = [
+        home / ".xbcli" / ".env",
+        home / ".config" / "xbcli" / ".env",
+        home / ".xbcli.env",
+    ]
+    for user_env_file in user_env_paths:
+        _load_env_from_file(user_env_file, result)
+
+    # Priority 2: Load from current working directory .env file
+    cwd_env_file = Path.cwd() / ".env"
+    _load_env_from_file(cwd_env_file, result)
+
+    # Priority 1: System environment variables override all .env files
+    # Also, set all loaded values to os.environ so other parts of the code can access them
+    supported_keys = (
+        "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", 
+        "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"
+    )
+    
+    for key in supported_keys:
+        # First, check if already in os.environ (highest priority)
+        env_val = os.environ.get(key)
+        if env_val:
+            result[key] = env_val
+        # If not in os.environ but in result, set it to os.environ
+        elif key in result:
+            os.environ[key] = result[key]
 
     return result
 
