@@ -147,11 +147,14 @@ def _build_registry(
     registry.register(ToolSearchTool(registry=registry, mcp_manager=mcp_manager))
 
     # --- MCP Lazy Loading Tools ---
-    # 注册 MCP 懒加载工具（如果有 mcp_manager）
+    # 只注册 McpLoadTools 工具，用于按需加载 MCP 服务器
+    # McpListServers 已移除，因为它与懒加载目的矛盾：
+    # - 懒加载的目的是不告诉模型有哪些 MCP 服务器
+    # - 模型应该通过 ToolSearch 来发现需要的 MCP 服务器
+    # - 只有 McpLoadTools 用于按需加载特定服务器
     if mcp_manager is not None:
-        from xb.tools.mcp_tool import McpLoadToolsTool, McpListServersTool
+        from xb.tools.mcp_tool import McpLoadToolsTool
 
-        registry.register(McpListServersTool(mcp_manager=mcp_manager))
         registry.register(McpLoadToolsTool(mcp_manager=mcp_manager))
 
     # SkillTool — 让模型可以通过工具调用加载 skill prompt

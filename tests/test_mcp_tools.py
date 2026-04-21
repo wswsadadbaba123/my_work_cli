@@ -1,6 +1,12 @@
 """Tests for MCP-related tools.
 
-Tests for ToolSearchTool with MCP integration, McpLoadToolsTool, and McpListServersTool.
+Tests for ToolSearchTool with MCP integration and McpLoadToolsTool.
+
+Key design principles (lazy loading):
+1. McpListServersTool is NOT registered (it would expose all MCP servers)
+2. McpLoadToolsTool schema does NOT list available MCP servers
+3. ToolSearch is the ONLY way to discover MCP servers
+4. Model must use ToolSearch first to find MCP servers, then McpLoadTools to load
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,7 +18,14 @@ from xb.tools.base import ToolRegistry
 
 
 class TestToolSearchToolWithMCP:
-    """Tests for ToolSearchTool with MCP server manager integration."""
+    """Tests for ToolSearchTool with MCP server manager integration.
+    
+    ToolSearch is the ONLY way for the model to discover MCP servers.
+    It should:
+    - Search registered tools AND available MCP servers
+    - Show MCP servers with format 'MCP:{server_name}'
+    - NOT list all MCP servers when no match found (lazy loading principle)
+    """
 
     def test_get_schema_with_mcp_manager(self):
         """Test that ToolSearchTool schema mentions MCP servers when manager is available."""
@@ -40,7 +53,13 @@ class TestToolSearchToolWithMCP:
 
     @pytest.mark.asyncio
     async def test_search_includes_mcp_servers(self):
-        """Test that ToolSearchTool includes MCP servers in results."""
+        """Test that ToolSearchTool includes MCP servers in results.
+        
+        This is the key mechanism for lazy loading:
+        - Model searches for 'file'
+        - ToolSearch returns both FileRead tool AND MCP:filesystem server
+        - Model sees MCP:filesystem and can use McpLoadTools to load it
+        """
         from xb.tools.tool_search.tool_search_tool import ToolSearchTool
         
         mock_tool = MagicMock()
@@ -72,6 +91,7 @@ class TestToolSearchToolWithMCP:
         assert "filesystem" in result.content.lower()
         assert "mcp" in result.content.lower()
         assert "FileRead" in result.content
+        assert "MCP:filesystem" in result.content or "mcp:filesystem" in result.content.lower()
 
     @pytest.mark.asyncio
     async def test_search_excludes_mcp_servers_when_disabled(self):
@@ -103,7 +123,6 @@ class TestToolSearchToolWithMCP:
         result = await tool.execute({"query": "file", "include_mcp_servers": False})
         
         assert "MCP:" not in result.content
-        assert "filesystem" not in result.content.lower() or "fileread" in result.content.lower()
 
     @pytest.mark.asyncio
     async def test_search_shows_connected_status(self):
@@ -138,8 +157,14 @@ class TestToolSearchToolWithMCP:
         assert "not loaded" in result.content.lower()
 
     @pytest.mark.asyncio
-    async def test_search_no_results_with_mcp_servers_available(self):
-        """Test that search shows available MCP servers when no direct match."""
+    async def test_search_no_results_does_not_expose_all_servers(self):
+        """Test that search does NOT expose all MCP servers when no match found.
+        
+        This is CRITICAL for lazy loading:
+        - If no match found, we should NOT list all MCP servers
+        - This ensures MCP servers are only discovered through targeted search
+        - Model must search with relevant terms to discover MCP servers
+        """
         from xb.tools.tool_search.tool_search_tool import ToolSearchTool
         
         registry = MagicMock(spec=ToolRegistry)
@@ -160,12 +185,14 @@ class TestToolSearchToolWithMCP:
         
         result = await tool.execute({"query": "nonexistent"})
         
-        assert "filesystem" in result.content
-        assert "Available MCP servers" in result.content
+        assert "filesystem" not in result.content
+        assert "Available MCP servers" not in result.content
+        assert "Tips" in result.content
+        assert "broader search term" in result.content.lower()
 
     @pytest.mark.asyncio
-    async def test_search_no_results_no_mcp_servers(self):
-        """Test search when no tools and no MCP servers configured."""
+    async def test_search_no_results_gives_helpful_tips(self):
+        """Test that search gives helpful tips when no results found."""
         from xb.tools.tool_search.tool_search_tool import ToolSearchTool
         
         registry = MagicMock(spec=ToolRegistry)
@@ -179,86 +206,28 @@ class TestToolSearchToolWithMCP:
         
         result = await tool.execute({"query": "nonexistent"})
         
-        assert "No MCP servers configured" in result.content
-
-
-class TestMcpListServersTool:
-    """Tests for McpListServersTool."""
-
-    def test_get_schema(self):
-        """Test McpListServersTool schema."""
-        from xb.tools.mcp_tool.mcp_load_tools_tool import McpListServersTool
-        
-        mcp_manager = MagicMock()
-        tool = McpListServersTool(mcp_manager=mcp_manager)
-        
-        schema = tool.get_schema()
-        
-        assert schema.name == "McpListServers"
-        assert "MCP servers" in schema.description
-
-    def test_is_concurrency_safe(self):
-        """Test that McpListServersTool is concurrency safe."""
-        from xb.tools.mcp_tool.mcp_load_tools_tool import McpListServersTool
-        
-        mcp_manager = MagicMock()
-        tool = McpListServersTool(mcp_manager=mcp_manager)
-        
-        assert tool.is_concurrency_safe({}) is True
-
-    @pytest.mark.asyncio
-    async def test_execute_no_servers(self):
-        """Test listing servers when none are configured."""
-        from xb.tools.mcp_tool.mcp_load_tools_tool import McpListServersTool
-        
-        mcp_manager = MagicMock()
-        mcp_manager.get_available_servers.return_value = []
-        
-        tool = McpListServersTool(mcp_manager=mcp_manager)
-        result = await tool.execute({})
-        
-        assert "No MCP servers configured" in result.content
-        assert ".mcp.json" in result.content
-
-    @pytest.mark.asyncio
-    async def test_execute_with_servers(self):
-        """Test listing configured servers."""
-        from xb.tools.mcp_tool.mcp_load_tools_tool import McpListServersTool
-        
-        connected_server = McpServerConfig(
-            name="connected-server",
-            transport="stdio",
-            command="npx",
-            args=["-y", "server1"]
-        )
-        
-        available_server = McpServerConfig(
-            name="available-server",
-            transport="http",
-            url="http://localhost:3000"
-        )
-        
-        mcp_manager = MagicMock()
-        mcp_manager.get_available_servers.return_value = [connected_server, available_server]
-        mcp_manager.get_connected_servers.return_value = ["connected-server"]
-        
-        tool = McpListServersTool(mcp_manager=mcp_manager)
-        result = await tool.execute({})
-        
-        assert "connected-server" in result.content
-        assert "available-server" in result.content
-        assert "CONNECTED" in result.content
-        assert "AVAILABLE" in result.content
-        assert "npx" in result.content
-        assert "http://localhost:3000" in result.content
+        assert "Tips" in result.content
+        assert "broader search term" in result.content.lower()
         assert "McpLoadTools" in result.content
 
 
 class TestMcpLoadToolsTool:
-    """Tests for McpLoadToolsTool."""
+    """Tests for McpLoadToolsTool.
+    
+    Key design principles:
+    - Schema does NOT list available MCP servers (lazy loading)
+    - Model must use ToolSearch first to discover server names
+    - Only then use McpLoadTools to load the specific server
+    """
 
-    def test_get_schema(self):
-        """Test McpLoadToolsTool schema."""
+    def test_get_schema_does_not_expose_servers(self):
+        """Test that McpLoadToolsTool schema does NOT expose MCP server names.
+        
+        This is CRITICAL for lazy loading:
+        - Schema should NOT list available MCP servers
+        - Schema should instruct model to use ToolSearch first
+        - This ensures MCP servers are only discovered through search
+        """
         from xb.tools.mcp_tool.mcp_load_tools_tool import McpLoadToolsTool
         
         mock_server = McpServerConfig(
@@ -274,11 +243,16 @@ class TestMcpLoadToolsTool:
         schema = tool.get_schema()
         
         assert schema.name == "McpLoadTools"
-        assert "filesystem" in schema.description
-        assert "server_name" in schema.input_schema["properties"]
+        
+        assert "filesystem" not in schema.description
+        
+        assert "ToolSearch" in schema.description
+        assert "discover" in schema.description.lower()
+        
+        assert "enum" not in str(schema.input_schema.get("properties", {}).get("server_name", {}))
 
-    def test_get_schema_no_servers(self):
-        """Test schema when no servers are configured."""
+    def test_get_schema_emphasizes_lazy_loading_workflow(self):
+        """Test that McpLoadToolsTool schema explains the lazy loading workflow."""
         from xb.tools.mcp_tool.mcp_load_tools_tool import McpLoadToolsTool
         
         mcp_manager = MagicMock()
@@ -287,7 +261,10 @@ class TestMcpLoadToolsTool:
         tool = McpLoadToolsTool(mcp_manager=mcp_manager)
         schema = tool.get_schema()
         
-        assert schema.name == "McpLoadTools"
+        assert "lazy loading" in schema.description.lower()
+        assert "ToolSearch" in schema.description
+        assert "MUST" in schema.description
+        assert "server_name" in schema.input_schema["properties"]
 
     def test_is_concurrency_safe(self):
         """Test that McpLoadToolsTool is NOT concurrency safe."""
@@ -427,3 +404,58 @@ class TestMcpLoadToolsTool:
         assert "git" in result.content
         assert "Successfully" in result.content
         assert "FAILED" in result.content
+
+
+class TestLazyLoadingIntegration:
+    """Integration tests for the complete lazy loading workflow.
+    
+    Expected workflow:
+    1. Model needs some functionality (e.g., file system access)
+    2. Model uses ToolSearch to search for relevant tools/servers
+    3. ToolSearch returns both registered tools and matching MCP servers
+    4. Model sees MCP:fileserver in results
+    5. Model uses McpLoadTools(server_name="fileserver") to load it
+    6. After loading, model can use ToolSearch again to discover new tools
+    """
+
+    @pytest.mark.asyncio
+    async def test_complete_lazy_loading_workflow(self):
+        """Test the complete lazy loading workflow."""
+        from xb.tools.tool_search.tool_search_tool import ToolSearchTool
+        from xb.tools.mcp_tool.mcp_load_tools_tool import McpLoadToolsTool
+        
+        registered_tool = MagicMock()
+        registered_tool.get_schema.return_value = MagicMock(
+            name="FileRead",
+            description="Read a file from the filesystem"
+        )
+        registered_tool.get_name.return_value = "FileRead"
+        
+        registry = MagicMock(spec=ToolRegistry)
+        registry.list_tools.return_value = [registered_tool]
+        
+        mcp_server = McpServerConfig(
+            name="filesystem",
+            transport="stdio",
+            command="npx",
+            args=["-y", "@modelcontextprotocol/server-filesystem"]
+        )
+        
+        mcp_manager = MagicMock()
+        mcp_manager.search_servers.return_value = [mcp_server]
+        mcp_manager.is_connected.return_value = False
+        mcp_manager.get_available_servers.return_value = [mcp_server]
+        mcp_manager.connect_server = AsyncMock(return_value=True)
+        
+        search_tool = ToolSearchTool(registry=registry, mcp_manager=mcp_manager)
+        load_tool = McpLoadToolsTool(mcp_manager=mcp_manager)
+        
+        search_result = await search_tool.execute({"query": "file"})
+        
+        assert "FileRead" in search_result.content
+        assert "MCP:filesystem" in search_result.content or "filesystem" in search_result.content.lower()
+        
+        load_result = await load_tool.execute({"server_name": "filesystem"})
+        
+        assert load_result.is_error is False
+        assert "Successfully" in load_result.content

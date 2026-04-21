@@ -33,12 +33,12 @@ class McpServerManager:
     4. Connects to servers on-demand and registers their tools
     """
 
-    def __init__(self, cwd: str, registry: ToolRegistry) -> None:
+    def __init__(self, cwd: str, registry: ToolRegistry | None = None) -> None:
         """Initialize the MCP server manager.
 
         Args:
             cwd: Current working directory (for loading project-level configs)
-            registry: Tool registry to register MCP tools when connected
+            registry: Tool registry to register MCP tools when connected (optional, can be set later)
         """
         self._cwd = cwd
         self._registry = registry

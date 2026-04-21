@@ -154,15 +154,12 @@ class ToolSearchTool(Tool):
 
         if not results:
             msg = f"No tools or MCP servers found matching '{query}'. "
-            if self._mcp_manager:
-                available_servers = self._mcp_manager.get_available_servers()
-                if available_servers:
-                    msg += f"\nAvailable MCP servers (use McpLoadTools to load):"
-                    for s in available_servers:
-                        status = " (connected)" if self._mcp_manager.is_connected(s.name) else ""
-                        msg += f"\n  - {s.name}{status}"
-                else:
-                    msg += "\nNo MCP servers configured."
+            msg += (
+                "\n\nTips:\n"
+                "- Try a broader search term (e.g., 'file', 'web', 'git', 'memory')\n"
+                "- MCP servers are configured by the user and can be discovered by searching\n"
+                "- If you find an MCP server in search results, use McpLoadTools to load its tools"
+            )
             return ToolResult(content=msg)
 
         lines = []

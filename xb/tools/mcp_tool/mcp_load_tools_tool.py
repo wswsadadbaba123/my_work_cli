@@ -23,6 +23,11 @@ class McpLoadToolsTool(Tool):
     This tool connects to an MCP server and registers all its tools
     in the tool registry. Use this when you need to use tools from
     an MCP server that hasn't been loaded yet.
+
+    IMPORTANT: This tool is part of the lazy loading mechanism.
+    - Do NOT expose all MCP server names in the schema
+    - Use ToolSearch to discover available MCP servers first
+    - Then use this tool to load the specific server you need
     """
 
     def __init__(self, mcp_manager: Any) -> None:
@@ -37,18 +42,18 @@ class McpLoadToolsTool(Tool):
         return MCP_LOAD_TOOLS_TOOL_NAME
 
     def get_schema(self) -> ToolSchema:
-        available_servers = self._mcp_manager.get_available_servers()
-        server_names = [s.name for s in available_servers] if available_servers else []
-
-        description = "Load tools from an MCP server. "
-        if server_names:
-            description += f"Available servers: {', '.join(server_names)}. "
-        description += (
-            "Use this when you need tools from an MCP server that isn't loaded yet. "
-            "After loading, the server's tools will be available for use."
+        description = (
+            "Load tools from an MCP server on demand. "
+            "This is part of the lazy loading mechanism for MCP servers.\n\n"
+            "How to use:\n"
+            "1. First, use ToolSearch to search for tools or MCP servers you need\n"
+            "2. ToolSearch will show both registered tools and available MCP servers\n"
+            "3. If you find an MCP server you want to use, note its name\n"
+            "4. Use this tool (McpLoadTools) with the server name to load its tools\n"
+            "5. After loading, use ToolSearch again to discover the newly available tools\n\n"
+            "IMPORTANT: You MUST use ToolSearch first to discover the server name. "
+            "Do not guess server names - they are configured by the user."
         )
-
-        server_enum = {"enum": server_names} if server_names else {}
 
         return ToolSchema(
             name=MCP_LOAD_TOOLS_TOOL_NAME,
@@ -58,13 +63,19 @@ class McpLoadToolsTool(Tool):
                 "properties": {
                     "server_name": {
                         "type": "string",
-                        "description": "Name of the MCP server to load tools from",
-                        **server_enum,
+                        "description": (
+                            "Name of the MCP server to load tools from. "
+                            "You MUST discover this name using ToolSearch first. "
+                            "ToolSearch results will show MCP servers with the format 'MCP:{server_name}'."
+                        ),
                     },
                     "server_names": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Optional: List of MCP server names to load (for loading multiple servers at once)",
+                        "description": (
+                            "Optional: List of MCP server names to load (for loading multiple servers at once). "
+                            "Again, discover these names using ToolSearch first."
+                        ),
                     },
                 },
                 "required": ["server_name"],
