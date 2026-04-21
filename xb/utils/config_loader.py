@@ -5,6 +5,11 @@ hyperparameters from JSON configuration files organized in three layers:
 L1 (entry/model interaction), L2 (business logic), and L3 (system/IO).
 
 JSON is used instead of YAML for better compatibility without external dependencies.
+
+Configuration loading priority (highest to lowest):
+1. Current working directory: ./.xbcli/config/ or ./config/
+2. User home directory: ~/.xbcli/config/ or ~/.config/xbcli/
+3. Installation package directory: xb/config/ (fallback)
 """
 
 from __future__ import annotations
@@ -15,6 +20,30 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 
+def _deep_merge_configs(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    """Deep merge two configuration dictionaries.
+    
+    Override values take precedence over base values.
+    For nested dictionaries, merge recursively.
+    For lists, override replaces the base list entirely.
+    """
+    result = base.copy()
+    
+    for key, value in override.items():
+        if key in result:
+            if isinstance(result[key], dict) and isinstance(value, dict):
+                # Recursively merge nested dictionaries
+                result[key] = _deep_merge_configs(result[key], value)
+            else:
+                # For non-dict values (including lists), override replaces base
+                result[key] = value
+        else:
+            # New key, add it
+            result[key] = value
+    
+    return result
+
+
 class ConfigLoader:
     """Singleton configuration loader for hyperparameter management.
     
@@ -22,6 +51,11 @@ class ConfigLoader:
     - config/l1_entry_config.json: API endpoints, model selection, authentication
     - config/l2_business_config.json: Conversation logic, compaction, error recovery
     - config/l3_system_config.json: File paths, logging, caching, system settings
+    
+    Configuration is loaded from multiple locations with priority:
+    1. Current working directory (highest priority)
+    2. User home directory
+    3. Installation package directory (lowest priority, fallback)
     """
     
     _instance: Optional[ConfigLoader] = None
@@ -38,7 +72,6 @@ class ConfigLoader:
         if self._initialized:
             return
         
-        self._config_dir = Path("xb/config")
         self._l1_config: Dict[str, Any] = {}
         self._l2_config: Dict[str, Any] = {}
         self._l3_config: Dict[str, Any] = {}
@@ -48,6 +81,27 @@ class ConfigLoader:
         self._merge_configs()
         
         self._initialized = True
+    
+    def _get_config_directories(self) -> list[Path]:
+        """Get list of configuration directories in priority order (highest to lowest)."""
+        dirs: list[Path] = []
+        
+        # Priority 1: Current working directory
+        cwd = Path.cwd()
+        dirs.append(cwd / ".xbcli" / "config")
+        dirs.append(cwd / "config")
+        
+        # Priority 2: User home directory
+        home = Path.home()
+        dirs.append(home / ".xbcli" / "config")
+        dirs.append(home / ".config" / "xbcli")
+        
+        # Priority 3: Installation package directory (fallback)
+        # Use the directory of this file to find the package config
+        package_dir = Path(__file__).parent.parent
+        dirs.append(package_dir / "config")
+        
+        return dirs
     
     def _load_json_file(self, file_path: Path) -> Dict[str, Any]:
         """Load JSON configuration file."""
@@ -78,10 +132,10 @@ class ConfigLoader:
             # Silently fail and return empty config
             return {}
     
-    def _load_config_file(self, base_name: str) -> Dict[str, Any]:
-        """Load configuration file, preferring JSON over YAML."""
-        json_path = self._config_dir / f"{base_name}.json"
-        yaml_path = self._config_dir / f"{base_name}.yaml"
+    def _load_config_file_from_dir(self, config_dir: Path, base_name: str) -> Dict[str, Any]:
+        """Load configuration file from a specific directory, preferring JSON over YAML."""
+        json_path = config_dir / f"{base_name}.json"
+        yaml_path = config_dir / f"{base_name}.yaml"
         
         # Try JSON first
         if json_path.exists():
@@ -95,15 +149,53 @@ class ConfigLoader:
         return {}
     
     def _load_configs(self) -> None:
-        """Load configuration from files."""
-        # Load L1 configuration
-        self._l1_config = self._load_config_file("l1_entry_config")
+        """Load configuration from multiple directories with priority.
         
-        # Load L2 configuration
-        self._l2_config = self._load_config_file("l2_business_config")
+        Configuration is loaded from directories in priority order (highest to lowest):
+        1. Current working directory
+        2. User home directory
+        3. Installation package directory (fallback)
         
-        # Load L3 configuration
-        self._l3_config = self._load_config_file("l3_system_config")
+        Higher priority configurations are deep-merged over lower priority ones.
+        """
+        config_dirs = self._get_config_directories()
+        
+        # Initialize with empty configs
+        l1_configs: list[Dict[str, Any]] = []
+        l2_configs: list[Dict[str, Any]] = []
+        l3_configs: list[Dict[str, Any]] = []
+        
+        # Load configs from all directories (in priority order, highest to lowest)
+        for config_dir in config_dirs:
+            l1 = self._load_config_file_from_dir(config_dir, "l1_entry_config")
+            l2 = self._load_config_file_from_dir(config_dir, "l2_business_config")
+            l3 = self._load_config_file_from_dir(config_dir, "l3_system_config")
+            
+            if l1:
+                l1_configs.append(l1)
+            if l2:
+                l2_configs.append(l2)
+            if l3:
+                l3_configs.append(l3)
+        
+        # Merge configurations (lowest priority first, so higher priority overrides)
+        # Note: config_dirs are in highest-to-lowest order, but we need to merge lowest-to-highest
+        # So we reverse the list and merge in that order
+        
+        # Merge L1 configs
+        self._l1_config = {}
+        for l1 in reversed(l1_configs):
+            self._l1_config = _deep_merge_configs(self._l1_config, l1)
+        
+        # Merge L2 configs
+        self._l2_config = {}
+        for l2 in reversed(l2_configs):
+            self._l2_config = _deep_merge_configs(self._l2_config, l2)
+        
+        # Merge L3 configs
+        self._l3_config = {}
+        for l3 in reversed(l3_configs):
+            self._l3_config = _deep_merge_configs(self._l3_config, l3)
     
     def _merge_configs(self) -> None:
         """Merge all configuration layers into a single dictionary."""
